@@ -42,7 +42,7 @@ Pull before first run:
 
 ```bash
 ollama pull qwen3-coder:30b        # engineering Coordinator — non-thinking A3B MoE
-ollama pull qwen2.5-coder:32b      # Researcher + Planner + Coder + Reviewer
+ollama pull qwen2.5-coder:32b      # Researcher + Coder + Reviewer
 ollama pull qwen2.5-coder:7b       # planning/parallel-review coordinator + LightRAG extraction
 ollama pull llama3.1:8b            # ContextRouter + Executor + session compaction
 ollama pull qwen3-embedding:0.6b   # LightRAG embeddings (1024-dim)
@@ -57,7 +57,7 @@ All agents run local Ollama models. Set any model via env var (e.g. `CODER_MODEL
 >
 > **ARM64 GB10 model compatibility:**
 > - `qwen3-coder:30b` — ✅ **Current engineering coordinator.** Non-thinking A3B MoE. Same-task A/B (full pipeline): 84s grounded (read every service) vs granite4.1:30b 217s (hallucinated purposes from dir names) vs qwen3:30b-a3b thinking 318s. ~2.6× faster than granite with better grounding.
-> - `qwen2.5-coder:32b` — ✅ Researcher/Planner/Coder/Reviewer. Reliable tool use. (Was unusable as *coordinator* on Ollama 0.24 — CUDA crash after ~14 min — but that was the old build; untested as coordinator since 0.30.6.)
+> - `qwen2.5-coder:32b` — ✅ Researcher/Coder/Reviewer. Reliable tool use. (Was unusable as *coordinator* on Ollama 0.24 — CUDA crash after ~14 min — but that was the old build; untested as coordinator since 0.30.6.) Planner was merged into Researcher 2026-08-14 — see [🤖 Agents & Teams](agents-and-teams.md#agent-roster).
 > - `qwen2.5-coder:7b` — ✅ planning + parallel-review coordinator, and LightRAG extraction (better code entities than llama3.1:8b; ~30% slower but worth it).
 > - `llama3.1:8b` — ✅ ContextRouter + Executor + session compaction.
 > - **Thinking models are NOT suitable for swarm roles:** `qwen3:30b-a3b` burns ~1K hidden reasoning tokens/turn; `gemma4:26b-a4b` returns EMPTY content under tight `num_predict`. `/no_think` and `think:false` do not disable cleanly. Use non-thinking variants only.
@@ -263,10 +263,10 @@ POSTGRES_PORT=5432
 
 # App storage — sessions, the feedback log, model routing (AGNOHive 2.3.2 addendum).
 # A DIFFERENT concern from POSTGRES_URI above (that one's for LightRAG's graph
-# storage). Unset by default: without it, agno-hive uses a local SQLite file
-# (data/agnohive.db) — zero setup, works the moment you clone the repo. Set this
-# to point the app's own storage at Postgres/MySQL/anything SQLAlchemy supports
-# instead — e.g. reusing the same Postgres instance as above:
+# storage). REQUIRED (Phase 1.65f) — agno-hive no longer falls back to a local
+# SQLite file; startup raises a clear error if neither this nor POSTGRES_URI is
+# set. Point the app's own storage at Postgres/MySQL/anything SQLAlchemy
+# supports — e.g. reusing the same Postgres instance as above:
 # DATABASE_URL=postgresql+psycopg://agno:agno@localhost:5432/agno_graph
 # If DATABASE_URL is unset but POSTGRES_URI (above) IS set, that value is reused
 # automatically — an existing ZGX deployment needs no .env change on upgrade.

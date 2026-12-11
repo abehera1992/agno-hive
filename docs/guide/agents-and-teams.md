@@ -16,8 +16,7 @@
 | Coordinator (engineering) | `qwen3-coder:30b` | Routes tasks, delegates to agents, synthesises results |
 | Coordinator (planning / parallel-review) | `qwen2.5-coder:7b` | Lightweight coordinator for read-only teams |
 | ContextRouter | `llama3.1:8b` | Picks the right memory/search backend |
-| Researcher | `qwen2.5-coder:32b` | Reads and summarises the codebase |
-| Planner | `qwen2.5-coder:32b` | Breaks tasks into ordered steps |
+| Researcher | `qwen2.5-coder:32b` | Investigates the codebase AND decomposes multi-part tasks into a checklist (Planner merged into Researcher, 2026-08-14 "Engineering Team 2.0" — `agno`'s `share_member_interactions` only forwards a teammate's final text, never raw tool results, so a separate Researcher → Planner hop was a lossy handoff) |
 | Coder | `qwen2.5-coder:32b` | Implements features and fixes |
 | Executor | `llama3.1:8b` | Runs commands and validates results |
 | Reviewer | `qwen2.5-coder:32b` | Reviews code for correctness and security |
@@ -40,7 +39,9 @@
 | `sprint-master` | BacklogResearcher + StoryWriter | `coordinate` | Backlog/sprint work-item CRUD on the connected work-tracking platform — board management only, never code |
 | `router` | _(virtual — no agents of its own)_ | classify → dispatch | Auto-routes a task to the best team above (`engineering` / `parallel-review` / `sprint-master` / `planning`); read-only grounding/verification probes route to `engineering` |
 
-Create a new team by adding a YAML file in `teams/` — no code changes needed. Set `mode: collaborate` in the YAML to run all agents in parallel, or override per-request via the `mode` field in `POST /run`.
+Create a new team by adding a YAML file in `teams/` — no code changes needed. Set `mode: broadcast` in the YAML to run all agents in parallel, or override per-request via the `mode` field in `POST /run`. (`mode: collaborate` is not a real agno `TeamMode` — `parallel-review` ran on it silently sequentially for months before this was caught and fixed, 2026-08-15.)
+
+**`engineering` runs through a Workflow engine by default, not the Coordinator-led Team path above.** `HIVE_ORCHESTRATION` defaults to `"workflow"` (`config.default_engine`, since Phase 1.19): the application — not a model — owns planning, dispatch, attempt identity, and acceptance, and every tool call/claim is durably persisted and evidence-checked (`swarm/eng_workflow.py`, `swarm/acceptance.py`). It only engages for `team="engineering"` with the real, un-customized agent roster; anything else (every other team, or a custom roster) falls back to the Team/Coordinator path described above for this doc, unchanged. Pass `orchestration="team"` on `POST /run` to opt an eligible engineering request back into the Team path. See [🔌 API Usage → Workflow engine & proposals](api.md#workflow-engine--orchestration) for the request fields, and `docs/guide/lifecycle-and-retention.md` for the durable schema this backbone writes to.
 
 **`router`** is a *virtual* team (not a YAML file). `swarm_team="router"` runs a one-shot classifier (`ROUTER_CLASSIFIER_MODEL`, default `qwen3-coder:30b`) that reads the candidate teams' descriptions, picks the single best one, then dispatches the task to that team via the normal path — the response reports `team: router:<chosen>`. This **classifier-then-dispatch** design deliberately avoids agno's route-mode nested-team delegation, which is unreliable over ollama (`delegate_task_to_member` is intermittently emitted as plain text). A single team delegating to its own agents is reliable. Routing needs a strong model — `llama3.1:8b` mis-routes (it just picks the longest description), `qwen3-coder:30b` routes accurately.
 

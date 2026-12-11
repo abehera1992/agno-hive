@@ -12,6 +12,8 @@ The AGNOHive API server (`python main.py --serve`, port 9001) is the HTTP surfac
 - [Session chaining](#session-chaining--carry-context-across-api-calls)
 - [Session management endpoints](#session-management-endpoints)
 - [Session tree endpoints](#session-tree-endpoints)
+- [Workflow engine & orchestration](#workflow-engine--orchestration)
+- [Proposal-driven development (HITL)](#proposal-driven-development-hitl)
 - [Feedback (self-improving loop)](#submit-output-feedback-self-improving-loop)
 
 ---
@@ -146,6 +148,66 @@ curl -X POST "http://localhost:9001/sessions/<id>/fork" \
 # {"session_id": "<new-uuid>"}
 # 404 if the source session has no messages to fork.
 ```
+
+---
+
+## Workflow engine & orchestration
+
+`/run` (and `/stream`) accept an optional `orchestration` field: `"team"` (the original Coordinator-led path) or `"workflow"` (the application-controlled engineering Workflow, `swarm/eng_workflow.py`). Omitted, it falls back to `HIVE_ORCHESTRATION` — **default `"workflow"`** since Phase 1.19. The Workflow engine only actually engages when the request is eligible — `team="engineering"` with the real, un-customized agent roster — otherwise it silently falls back to the Team path with a stated `reason`; every other team always runs on the Team path regardless of this default.
+
+```bash
+curl -X POST http://localhost:9001/run \
+  -H "Content-Type: application/json" \
+  -d '{
+    "task": "Add input validation to the POST /sellers endpoint",
+    "project_id": "EkamApp",
+    "team": "engineering",
+    "orchestration": "workflow",
+    "work_items": ["Add input validation to the POST /sellers endpoint"],
+    "mcp_url": "http://<tailscale-ip>:9000/mcp",
+    "mcp_urls": ["http://<tailscale-ip>:9003/mcp"],
+    "read_only": false,
+    "idempotency_key": "optional-caller-chosen-key"
+  }'
+```
+
+- **`work_items`** — 1-4 strings, each naming its own target files; planning stays deterministic, nothing is decomposed by a model on this path.
+- **`idempotency_key`** — decided BEFORE any worker spawns (Phase 1.18E): a new key runs normally; the same key on a still-running request returns `DUPLICATE_RUNNING`; on an already-finished one returns the stored response (`DUPLICATE_FINAL`) without re-running; reusing a key for a materially different request returns `CONFLICT`. Omit it and every submission runs, unchanged from before this existed.
+- Every run (Team or Workflow) is subject to **worker admission** (Phase 1.18D) — a bounded number of concurrent workers plus a small FIFO queue; beyond that, the API returns `429` with `retry_after_s` rather than spawning unboundedly.
+- `evidence_policy` and `workflow_controls` are advanced/test-only fields — see `api/models.py`'s own field comments before using either outside a controlled validation run.
+
+---
+
+## Proposal-driven development (HITL)
+
+A `workflow`-eligible `engineering` run can, instead of (or as well as) acting directly, **propose** a structured plan for a human to review — generation and execution are always two separate, explicitly human-gated steps; neither the Researcher nor any coordinator can make a proposal self-executing.
+
+```bash
+# 1. Generate a proposal instead of a normal investigation (one-shot; `hive --propose "task"` does the same)
+curl -X POST http://localhost:9001/run \
+  -d '{
+    "task": "Refactor the auth middleware to use the new token validator",
+    "project_id": "EkamApp", "team": "engineering",
+    "orchestration": "workflow", "work_items": ["..."],
+    "read_only": true, "propose": true
+  }'
+# Response includes one or more {work_item_id, proposal_id, valid} entries.
+
+# 2. Fetch a proposal's full disclosures (role/capabilities/skills/acceptance criteria/expected evidence,
+#    plus deterministic validation findings) — same as `hive --proposal <id>`
+curl "http://localhost:9001/ledger/proposals/<proposal_id>"
+
+# 3. A human decides it — only an APPROVED proposal can later drive execution
+curl -X POST http://localhost:9001/ledger/proposals/<proposal_id>/decide \
+  -d '{"decision": "approve"}'
+
+# 4. A later run consumes the approved proposal to actually execute it
+curl -X POST http://localhost:9001/run \
+  -d '{"task": "...", "project_id": "EkamApp", "team": "engineering",
+       "orchestration": "workflow", "proposal_id": "<proposal_id>"}'
+```
+
+`propose` and `proposal_id` are opposite directions on the same mechanism — `propose=True` **generates** a new `WorkProposal`; `proposal_id=...` **consumes** an already-approved one — and both are rejected with `422` on any request that doesn't resolve to the eligible Workflow+engineering path. The proposal itself (every work item's objective, role, dependencies, required capabilities/skills, acceptance criteria, expected evidence) is validated deterministically against the real MCP tool/role/skill catalog before a human ever sees it — an invalid proposal is reported as invalid, never silently repaired. See `swarm/proposal.py` and `swarm/ledger.py` for the schema and persistence.
 
 ---
 

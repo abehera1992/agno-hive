@@ -29,7 +29,7 @@ AGNOHive is an open-source agentic toolkit, not a single-deployment internal too
 - **`model_catalog`** — one row per known model id: `kind` (`local`/`cloud`), `provider`, `vllm_served_as` (the local ALL-MoE consolidation override), `requires_cloud_gate`, `active`.
 - **`team_role_models`** — the DEFAULT model for a (team, role) pair, consulted by `api/server.py`'s `_load_team()` only when a team YAML's `model:`/`coordinator_model:` field is omitted. A YAML value, when present, always wins. **As of 2026-08-08, none of the 4 shipped teams (`engineering`, `planning`, `parallel-review`, `sprint-master`) declare `model:` at all** — every role's model is fully DB-managed by default; see [Agents & Teams](agents-and-teams.md#agent-roster) for the current values and the [Admin API](#admin-api--editing-routes-at-runtime) for how to change one.
 
-Both tables live in whichever database `config.database_url` points at — **SQLite by default** (`data/agnohive.db`, zero setup), or Postgres/MySQL/anything SQLAlchemy has a dialect for. See [Engine-agnostic storage](#engine-agnostic-storage-sqlite-by-default) below.
+Both tables live in whichever database `config.database_url` points at — **required, no implicit fallback (Phase 1.65f)** — or Postgres/MySQL/anything SQLAlchemy has a dialect for. See [Engine-agnostic storage](#engine-agnostic-storage-sqlite-by-default) below.
 
 `get_model()` itself is a synchronous hot path (called on every agent construction) and never queries the DB directly — it reads an in-process cache (`swarm/model_routing.py`), loaded once per process via `ensure_cache_loaded()` (at FastAPI startup, and defensively before every task run so the plain `main.py` CLI path — which never runs the FastAPI startup event — is covered too):
 
@@ -59,13 +59,13 @@ swarm/model_routing.py get_route(id)  ── reads the in-process cache only, no
 
 The cache is populated from the DB, seeding sane defaults into an empty `model_catalog` on first load — a fresh deployment gets working local-model routing (the ZGX consolidation mapping) and the 5 cloud aliases below without a manual seed step. Writes to the DB (via the [admin API](#admin-api--editing-routes-at-runtime)) do **not** take effect for already-running agents until `POST /admin/model-routes/reload` is called — by design, so a routing change is a deliberate, visible action, not something that silently changes mid-run.
 
-### Engine-agnostic storage — SQLite by default
+### Engine-agnostic storage — explicitly configured, no implicit fallback
 
-`config.database_url` (env `DATABASE_URL`) controls where `model_catalog`/`team_role_models` (and, since the same addendum standardized the whole app, `chat_sessions`/`session_messages`/`failure_log` too) actually live:
+`config.database_url` (env `DATABASE_URL`) controls where `chat_sessions`/`session_messages`/`failure_log`/the execution backbone actually live. As of Phase 1.65f, `DATABASE_URL` or the legacy `POSTGRES_URI` must be set — there is no local-SQLite default:
 
-- **Unset (default)** — a local SQLite file, `data/agnohive.db`. No server to run, no credentials to configure — the literal goal of "ships ready to run when a user downloads agno-hive."
-- **Set to a Postgres/MySQL/etc. URL** — e.g. `postgresql+psycopg://user:pass@host:5432/db` — same schema, same code, different engine.
+- **Set to a Postgres/MySQL/SQLite/etc. URL** — e.g. `postgresql+psycopg://user:pass@host:5432/db` — same schema, same code, different engine. An explicit `sqlite:///...`/`sqlite+aiosqlite:///...` value is still accepted; what's gone is the *implicit* `data/agnohive.db` default used when nothing is configured.
 - **Unset, but the legacy `POSTGRES_URI` env var IS set** (ZGX's existing deployment) — that value is reused automatically, so an upgrade needs no `.env` change. `POSTGRES_URI` itself is unaffected/unchanged — it's still separately read by LightRAG's own graph storage (`docs/guide/setup.md`); `DATABASE_URL` is App storage's own, distinct setting.
+- **Neither set** — `resolve_database_url()` raises `DatabaseConfigurationError` (`swarm/db.py`) before any engine or file is created. See `docs/runbooks/architecture-acceptance-runs/Phase-1.65e-report.md` for why the old default was removed: it was never actually opened on ZGX in production and sat as a stale, 0-byte file.
 
 Plain vendor DSN forms (`sqlite:///...`, `postgresql://...`) are accepted and silently upgraded to the async-driver form SQLAlchemy needs (`sqlite+aiosqlite://`, `postgresql+psycopg://`) — you don't need to know that convention to configure this.
 

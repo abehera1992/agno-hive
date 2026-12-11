@@ -89,6 +89,9 @@ MCP URLs are auto-detected via `tailscale ip -4` — no manual configuration nee
 | `hive --bootstrap --force` | Re-index all files, ignore cached checksums |
 | `hive confirm [path]` | Apply a pending `.hive_proposed` file |
 | `hive reject [path]` | Discard a pending `.hive_proposed` file |
+| `hive --propose "task"` | Generate a structured, human-reviewable work proposal (Workflow engine, `orchestration=workflow`+`propose=True`) instead of acting on the task; prints each `proposal_id` to review next |
+| `hive --proposal <id>` | Review a persisted proposal's full disclosures (role/capabilities/skills/acceptance criteria/expected evidence + validation findings) and approve/reject it |
+| `hive --migrate` | Bring the app-storage database (sessions/failure log/the durable execution-evidence backbone) up to the Alembic migration head this checkout expects; classifies the DB's current state and applies only what's needed, asking for confirmation when stamping an existing, unversioned database. Run on the same host as `agno-api.service` (e.g. ZGX) — it's a direct DB operation, not an HTTP call like the rest of this table. Never touches the separate routing DB (`model_catalog`/`team_role_models`) or any connected project's own database |
 
 ### Interactive REPL
 
@@ -220,6 +223,24 @@ When hive-mcp has `WRITE_REVIEW=true`, every file write is staged for your appro
 
 # Arrow keys ↑/↓ to choose, Enter to confirm
 ```
+
+### Proposal review (Workflow engine HITL)
+
+A different, plan-level "proposal" from the `.hive_proposed` file-staging above — this is a structured, human-approved **work plan**, generated and decided before any execution happens at all:
+
+```bash
+hive --propose "refactor the auth middleware to use the new token validator"
+# ... investigation runs, then prints one line per work item:
+#   work_item=... proposal_id=7e2a... attempt=1 gen=1  valid
+#
+#   review and decide: hive --proposal 7e2a...
+
+hive --proposal 7e2a...
+# shows role/capabilities/skills/acceptance criteria/expected evidence + validation findings
+# approve or reject interactively
+```
+
+**Consuming an approved proposal to actually execute it is API-only today — there's no CLI flag for it yet.** `POST /run` with `proposal_id` set (same `orchestration="workflow"`+`team="engineering"` eligibility as everything else here) is the only way; see [🔌 API Usage → Proposal-driven development](api.md#proposal-driven-development-hitl).
 
 ### Multi-step changes to the same file
 
